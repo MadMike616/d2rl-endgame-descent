@@ -117,7 +117,9 @@ std::uint32_t EnsureDungeonSessionSeed() noexcept {
     return seed;
 }
 
-void __cdecl OnGameLeft(const D2RL::PluginContext*, const D2RL::Lifecycle::GameplayEvent*, void*) noexcept {
+void __cdecl OnGameLeft(const D2RL::PluginContext* context, const D2RL::Lifecycle::GameplayEvent* event, void*) noexcept {
+    if (context != pluginContext || !D2RL::Lifecycle::HasGameplayEventField(event, D2RL::Lifecycle::GameplayEventRequiredSize)
+        || event->kind != D2RL::Lifecycle::GameplayEventKind::GameLeft) return;
     std::lock_guard lock(sessionSeedMutex);
     dungeonSessionSeed.store(0, std::memory_order_release);
 }
@@ -127,15 +129,18 @@ void __fastcall GenerateMaze(std::uint8_t bank, void* level) noexcept {
     if (original == nullptr) {
         return;
     }
-    const auto caller = reinterpret_cast<std::uintptr_t>(_ReturnAddress()) - pluginContext->exeBase;
-    if (caller == GenerateMazeReturnRva && level != nullptr
+    // The generator entry and its level/DRLG layouts are validated at load.
+    // A loader forwarding bridge can change the immediate return address;
+    // eligibility belongs to the validated level and game state, not that address.
+    if (level != nullptr
         && bank == static_cast<std::uint8_t>(D2RL::DataTables::Bank::Rotw)
         && dungeonTablesReady.load(std::memory_order_acquire) && ReadField<std::uint32_t>(level, 0) == MazeLevelType) {
         const auto floor = dungeonPlacement.Floor(ReadField<std::uint32_t>(level, 0x1F8));
         const auto* drlg = ReadField<const void*>(level, 0x1C8);
         if (floor != 0 && drlg != nullptr
             && ReadField<std::uint8_t>(drlg, 0x830) == Hell && isSinglePlayer()) {
-            const auto seed = MazeSeed(EnsureDungeonSessionSeed(), floor);
+            const auto session = EnsureDungeonSessionSeed();
+            const auto seed = MazeSeed(session, floor);
             initLowSeed(static_cast<std::byte*>(level) + 0x1E4, seed);
         }
     }
@@ -614,6 +619,7 @@ bool InstallDensity(const D2RL::PluginContext* context, const D2RL::MutationServ
     }
     return status != HookStatus::MissingOriginal;
 }
+
 
 bool InstallMazeReroll(const D2RL::PluginContext* context, const D2RL::MutationService* mutations,
                        const D2RL::LifecycleService* lifecycle) noexcept {

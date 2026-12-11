@@ -1,6 +1,6 @@
 # Install Endgame Descent
 
-Endgame Descent installs into the mod you select in D2RLoader. It works with a new mod or an existing compatible mod and appends dungeon rows after its existing data. The audited setup is Diablo II: Resurrected 3.4.95032 with D2RLoader 1.3.1-beta. Playing the dungeon requires an offline Reign of the Warlock character who has defeated Hell Baal.
+Endgame Descent installs into the mod you select in D2RLoader. It works with a new mod or an existing compatible mod and appends dungeon rows after its existing data. Version 1.2.7 supports D2RLoader 1.4.1 with SDK 0.5.0 / ABI 5 and was validated on Diablo II: Resurrected 3.4.95032. Playing the dungeon requires an offline Reign of the Warlock character who has defeated Hell Baal.
 
 ## 1. Choose a mod
 

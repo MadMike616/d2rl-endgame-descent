@@ -108,12 +108,14 @@ bool InstallAutomapRetention(const D2RL::PluginContext* context, const D2RL::Mut
     return status != HookStatus::MissingOriginal;
 }
 
+constexpr auto DescentVersion = "1.2.7";
+
 constexpr D2RL::PluginInfo Info{
     .infoSize = D2RL::PluginInfoSize,
     .abiVersion = D2RL_PLUGIN_ABI_VERSION,
     .id = "endgame-descent",
     .name = "Endgame Descent",
-    .version = "1.2.3",
+    .version = DescentVersion,
     .author = "MadMike",
     .description = "Connects the Descent mazes, retains automaps, and places bosses at section ends.",
     .flags = D2RL::PluginFlags::Shared | D2RL::PluginFlags::ModScopedOnly | D2RL::PluginFlags::NativeHooks,

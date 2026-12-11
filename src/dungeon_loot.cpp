@@ -4,11 +4,13 @@
 #include <bit>
 #include <intrin.h>
 #include <limits>
+#include <cstdio>
+#include <string_view>
 
 namespace {
 
 constexpr std::uintptr_t DropRva = 0x441300;
-constexpr std::uintptr_t MonsterDropReturnRva = 0x447E1C;
+constexpr std::uintptr_t MonsterLootRva = 0x447B80;
 constexpr std::uintptr_t ApplyPropertiesRva = 0x3D3670;
 constexpr std::uintptr_t SuperiorPropertiesReturnRva = 0x58BB8E;
 constexpr std::uintptr_t UnitRoomRva = 0x34B440;
@@ -50,6 +52,7 @@ static_assert(sizeof(BonusTables) == sizeof(std::uint64_t));
 using DropFn = void(__fastcall*)(void* game, void* source, void* killer, std::uint16_t treasureClass,
     std::int32_t quality, std::int32_t level, std::int32_t options, void** items,
     std::int32_t* count, std::int32_t limit) noexcept;
+using MonsterLootFn = void(__fastcall*)(void*, void*, std::int32_t, void*) noexcept;
 using ApplyPropertiesFn = std::uintptr_t(__fastcall*)(std::uint32_t mode, std::uintptr_t target,
     void* item, const void* properties, std::int32_t option, std::int32_t layer) noexcept;
 using UnitPointerFn = void*(__fastcall*)(void*) noexcept;
@@ -65,6 +68,16 @@ RollFn roll = nullptr;
 IsSinglePlayerFn isSinglePlayer = nullptr;
 UnitPointerFn getItemSeed = nullptr;
 std::atomic<DropFn> originalDrop = nullptr;
+std::atomic<MonsterLootFn> originalMonsterLoot = nullptr;
+std::atomic_uint64_t monsterScopes{}, matchedDrops{}, bonusDrops{};
+std::atomic_uint64_t nativeDispatches{}, scopedDispatches{};
+struct MonsterDropScope {
+    void* game;
+    void* source;
+    bool picked{};
+    MonsterDropScope* previous{};
+};
+thread_local MonsterDropScope* currentMonsterDrop{};
 std::atomic<ApplyPropertiesFn> originalApplyProperties = nullptr;
 std::atomic<BonusTables> bonusTables{};
 bool specialEntryLayoutVerified = false;
@@ -77,8 +90,9 @@ struct LootFloorScope {
     ~LootFloorScope() { lootFloor = previous; }
 };
 
-std::uint32_t DropFloor(std::uintptr_t caller, const void* game, void* source) noexcept {
-    if (caller != MonsterDropReturnRva || game == nullptr || source == nullptr
+std::uint32_t DropFloor(const void* game, void* source) noexcept {
+    if (currentMonsterDrop == nullptr || currentMonsterDrop->game != game
+        || currentMonsterDrop->source != source || game == nullptr || source == nullptr
         || ReadField<std::uint32_t>(source, 0) != MonsterUnitType
         || ReadField<std::uint8_t>(game, 0x104) != Hell || ReadField<std::uint8_t>(game, 0x106) != Rotw
         || !isSinglePlayer()) {
@@ -130,24 +144,48 @@ void __fastcall Drop(void* game, void* source, void* killer,
     if (original == nullptr) {
         return;
     }
+    nativeDispatches.fetch_add(1, std::memory_order_relaxed);
+    const bool matchedScope = currentMonsterDrop && currentMonsterDrop->game == game
+        && currentMonsterDrop->source == source;
+    if (matchedScope) scopedDispatches.fetch_add(1, std::memory_order_relaxed);
     const auto bonus = bonusTables.load(std::memory_order_acquire);
-    const auto caller = reinterpret_cast<std::uintptr_t>(_ReturnAddress()) - context->exeBase;
     const auto floor = (bonus.standard != 0 || superiorRowsReady.load(std::memory_order_acquire))
-        ? DropFloor(caller, game, source) : 0;
+        ? DropFloor(game, source) : 0;
     const LootFloorScope scope(floor);
-    original(game, source, killer, treasureClass, quality, level, options, items, count, limit);
-
-    // The monster-death caller uses default quality and supplies no output buffer.
-    if (floor == 0 || bonus.standard == 0 || treasureClass == 0 || killer == nullptr
-        || quality != 0 || items != nullptr || count != nullptr || limit != 0
-        || IsDungeonCheckpointBoss(floor, ReadField<std::uint32_t>(source, 4))) {
-        return;
+    // Claim this dispatch before calling through: nested/native/plugin dispatches
+    // in the same monster drop must not award another bonus.
+    const bool eligible = floor != 0 && currentMonsterDrop != nullptr
+        && !currentMonsterDrop->picked && bonus.standard != 0 && treasureClass != 0
+        && killer != nullptr && quality == 0 && items == nullptr && count == nullptr && limit == 0
+        && !IsDungeonCheckpointBoss(floor, ReadField<std::uint32_t>(source, 4));
+    if (eligible) {
+        currentMonsterDrop->picked = true;
+        matchedDrops.fetch_add(1, std::memory_order_relaxed);
     }
+    original(game, source, killer, treasureClass, quality, level, options, items, count, limit);
+    if (!eligible) return;
+
     const auto chance = floor + 15;
     auto* seed = static_cast<std::byte*>(source) + 0x28;
-    if (roll(seed, BonusRollSize) < chance) {
-        original(game, source, killer, RollBonusClass(bonus, floor, seed), 0, level, options, nullptr, nullptr, 1);
+    bool award = roll(seed, BonusRollSize) < chance;
+    if (award) {
+        bonusDrops.fetch_add(1, std::memory_order_relaxed);
+        const auto selected = RollBonusClass(bonus, floor, seed);
+        original(game, source, killer, selected, 0, level, options, nullptr, nullptr, 1);
     }
+}
+
+void __fastcall MonsterLoot(void* game, void* source, std::int32_t options, void* killerContext) noexcept {
+    const auto original = originalMonsterLoot.load(std::memory_order_acquire);
+    if (original == nullptr) return;
+    MonsterDropScope scope{game, source, false, currentMonsterDrop};
+    struct RestoreScope {
+        MonsterDropScope* previous;
+        ~RestoreScope() { currentMonsterDrop = previous; }
+    } restore{currentMonsterDrop};
+    currentMonsterDrop = &scope;
+    monsterScopes.fetch_add(1, std::memory_order_relaxed);
+    original(game, source, options, killerContext);
 }
 
 std::uintptr_t __fastcall ApplyProperties(std::uint32_t mode, std::uintptr_t target, void* item,
@@ -299,11 +337,15 @@ constexpr std::uint8_t DropEntry[]{
     0x40, 0x53, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x81, 0xEC,
     0x98, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x05, 0xAD, 0x9F, 0x58, 0x02, 0x48, 0x33, 0xC4,
 };
-constexpr std::uint8_t MonsterDropCaller[]{
+constexpr std::uint8_t MonsterLootEntry[]{
+    0x48,0x8B,0xC4,0x44,0x89,0x40,0x18,0x53,0x55,0x56,0x57,0x41,0x54,0x41,0x56,0x41,
+    0x57,0x48,0x83,0xEC,0x70,0x4D,0x8B,0xF9,0x48,0x8B,0xEA,0x4C,0x8B,0xF1,
+};
+constexpr std::uint8_t MonsterDropArguments[]{
     0x8B, 0x84, 0x24, 0xC0, 0x00, 0x00, 0x00, 0x33, 0xC9, 0x4D, 0x8B, 0x47, 0x10, 0x45, 0x0F, 0xB7,
     0xCC, 0x89, 0x4C, 0x24, 0x48, 0x48, 0x8B, 0xD5, 0x48, 0x89, 0x4C, 0x24, 0x40, 0x48, 0x89, 0x4C,
     0x24, 0x38, 0x89, 0x44, 0x24, 0x30, 0x8B, 0x84, 0x24, 0xB8, 0x00, 0x00, 0x00, 0x89, 0x44, 0x24,
-    0x28, 0x89, 0x4C, 0x24, 0x20, 0x49, 0x8B, 0xCE, 0xE8, 0xE4, 0x94, 0xFF, 0xFF,
+    0x28, 0x89, 0x4C, 0x24, 0x20, 0x49, 0x8B, 0xCE,
 };
 constexpr std::uint8_t DropBank[]{0x0F, 0xB6, 0x8E, 0x06, 0x01, 0x00, 0x00, 0x44, 0x8B, 0xC7, 0x0F, 0xB7, 0xD5};
 constexpr std::uint8_t DifficultyRead[]{0x41, 0x0F, 0xB6, 0x8E, 0x04, 0x01, 0x00, 0x00};
@@ -351,8 +393,10 @@ constexpr std::uint8_t ItemSeedEntry[]{
 };
 constexpr std::uint8_t ItemSeedField[]{0x48, 0x83, 0xC0, 0x04, 0x48, 0x83, 0xC4};
 
+
 bool VerifyDropLayout(const D2RL::PluginContext* ctx) noexcept {
-    return ctx->CheckExpectedBytes(0x447DDF, MonsterDropCaller, sizeof(MonsterDropCaller))
+    return ctx->CheckExpectedBytes(MonsterLootRva, MonsterLootEntry, sizeof(MonsterLootEntry))
+        && ctx->CheckExpectedBytes(0x447DDF, MonsterDropArguments, sizeof(MonsterDropArguments))
         && ctx->CheckExpectedBytes(0x44142B, DropBank, sizeof(DropBank))
         && ctx->CheckExpectedBytes(0x447D55, DifficultyRead, sizeof(DifficultyRead))
         && ctx->CheckExpectedBytes(UnitRoomRva, UnitRoomEntry, sizeof(UnitRoomEntry))
@@ -371,6 +415,21 @@ bool VerifySuperiorLayout(const D2RL::PluginContext* ctx) noexcept {
         && ctx->CheckExpectedBytes(0x3D3A59, SuperiorPropertyOffset, sizeof(SuperiorPropertyOffset))
         && ctx->CheckExpectedBytes(ItemSeedRva, ItemSeedEntry, sizeof(ItemSeedEntry))
         && ctx->CheckExpectedBytes(0x36CCE6, ItemSeedField, sizeof(ItemSeedField));
+}
+
+D2RL::ConsoleCommandResult __cdecl LootCommand(D2R::Game::Client*, const D2RL::ConsoleCommandContext* command, void*) noexcept {
+    if (command == nullptr || context == nullptr) return D2RL::ConsoleCommandResult::Failed;
+    const std::string_view args(command->args ? command->args : "", command->args ? command->argsLength : 0);
+    if (!args.empty() && args != "status") return D2RL::ConsoleCommandResult::InvalidArguments;
+    const auto bonus = bonusTables.load(std::memory_order_acquire);
+    char message[512]{};
+    std::snprintf(message, sizeof(message), "Descent loot: tables=%s; superior=%s; monster scopes=%llu; native dispatches=%llu; scoped dispatches=%llu; eligible drops=%llu; bonus attempts=%llu.",
+        bonus.standard ? "ready" : "not ready", superiorRowsReady.load() ? "ready" : "not ready",
+        static_cast<unsigned long long>(monsterScopes.load()), static_cast<unsigned long long>(nativeDispatches.load()),
+        static_cast<unsigned long long>(scopedDispatches.load()), static_cast<unsigned long long>(matchedDrops.load()),
+        static_cast<unsigned long long>(bonusDrops.load()));
+    context->WriteConsoleMessage(message, D2RL::ConsoleMessageKind::Output);
+    return D2RL::ConsoleCommandResult::Handled;
 }
 
 }  // namespace
@@ -404,6 +463,11 @@ bool InstallDungeonLoot(const D2RL::PluginContext* ctx, const D2RL::MutationServ
         ctx->LogWarn("Could not install the Descent monster loot hook.");
         return dropStatus != HookStatus::MissingOriginal;
     }
+    const auto scopeStatus = InstallHook(ctx, mutations, MonsterLootRva, MonsterLootEntry, MonsterLoot, originalMonsterLoot);
+    if (scopeStatus != HookStatus::Installed) {
+        ctx->LogError("Descent loot could not install its monster-drop scope; refusing partial loot hooks.");
+        return false;
+    }
     if (VerifySuperiorLayout(ctx)) {
         getItemSeed = reinterpret_cast<UnitPointerFn>(ctx->exeBase + ItemSeedRva);
         const auto status = InstallHook(ctx, mutations, ApplyPropertiesRva, ApplyEntry, ApplyProperties, originalApplyProperties);
@@ -424,5 +488,12 @@ bool InstallDungeonLoot(const D2RL::PluginContext* ctx, const D2RL::MutationServ
     if (lifecycle->registerDataTablesLoadedListener(ctx, &listener, &handle) != D2RL::Lifecycle::Result::Success) {
         ctx->LogWarn("Descent loot scaling could not subscribe to data table loads.");
     }
+    const D2RL::ConsoleCommandRegistration command{
+        .registrationSize = D2RL::ConsoleCommandRegistrationSize,
+        .name = "descent-loot", .description = "Shows Endgame Descent loot readiness and drop counters.",
+        .callback = LootCommand, .usage = "descent-loot [status]",
+    };
+    if (!ctx->RegisterConsoleCommand(command)) ctx->LogWarn("Descent loot status command could not register.");
+    ctx->LogInfo("Descent loot scaling enabled with a scoped monster-drop hook.");
     return true;
 }

@@ -1,4 +1,5 @@
 #include <winver.h>
+#define DESCENT_VERSION_STRING "1.2.7"
 #include <D2RLPlugin/resource.h>
 #include <D2RLPlugin/version.h>
 
@@ -6,8 +7,8 @@ D2RL_PLUGIN_MANIFEST_RESOURCE_ID RCDATA { D2RL_PLUGIN_RESOURCE_DWORD(D2RL_PLUGIN
 210 RCDATA "assets/install-data.json"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,2,3,0
- PRODUCTVERSION 1,2,3,0
+ FILEVERSION 1,2,7,0
+ PRODUCTVERSION 1,2,7,0
  FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
  FILEFLAGS 0
  FILEOS VOS_NT_WINDOWS32
@@ -21,11 +22,11 @@ BEGIN
             VALUE "Author", "MadMike"
             VALUE "CompanyName", "MadMike"
             VALUE "FileDescription", "Endgame Descent"
-            VALUE "FileVersion", "1.2.3"
+            VALUE "FileVersion", DESCENT_VERSION_STRING
             VALUE "InternalName", "d2rl-endgame-descent"
             VALUE "OriginalFilename", "d2rl-endgame-descent.dll"
             VALUE "ProductName", "Endgame Descent"
-            VALUE "ProductVersion", "1.2.3"
+            VALUE "ProductVersion", DESCENT_VERSION_STRING
         END
     END
     BLOCK "VarFileInfo"
@@ -33,3 +34,5 @@ BEGIN
         VALUE "Translation", 0x0409, 1200
     END
 END
+
+D2RL_PLUGIN_CONFIG_RESOURCE_ID RCDATA "../config/endgame-descent.toml"

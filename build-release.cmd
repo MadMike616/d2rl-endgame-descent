@@ -6,13 +6,14 @@ if /I not "%VSCMD_ARG_TGT_ARCH%"=="x64" (
 )
 
 set "DESCENT_SOURCE=%~dp0"
-set "DESCENT_SDK=%~dp0..\PluginSDK\SDK-0.4.0\include"
+set "DESCENT_SDK=%~dp0..\PluginSDK\SDK-0.5.0\include"
 if not "%~1"=="" set "DESCENT_SDK=%~1\include"
 if not exist "%DESCENT_SDK%\D2RLPlugin\api.h" (
-    echo Pass the root directory of D2RLoader PluginSDK 0.4.0 as the first argument.
+    echo Pass the root directory of D2RLoader PluginSDK 0.5.0 as the first argument.
     exit /b 1
 )
-set "DESCENT_BUILD=%~dp0..\.build\endgame-descent-1.2.3"
+set "DESCENT_BUILD=%DESCENT_SOURCE%..\.build\endgame-descent-1.2.7"
+if defined DESCENT_OUTPUT set "DESCENT_BUILD=%DESCENT_OUTPUT%"
 if not exist "%DESCENT_BUILD%" mkdir "%DESCENT_BUILD%"
 
 cl.exe /nologo /std:c++20 /W4 /permissive- /EHsc /utf-8 /O2 /MT /DNDEBUG /I"%DESCENT_SDK%" /c "%DESCENT_SOURCE%src\plugin.cpp" /Fo"%DESCENT_BUILD%\plugin.obj"

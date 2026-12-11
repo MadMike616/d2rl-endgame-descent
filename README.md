@@ -1,5 +1,7 @@
 # Endgame Descent
 
+Version 1.2.7 for D2RLoader 1.4.1, SDK 0.5.0 / Plugin ABI 5.
+
 Endgame Descent adds a 60-floor dungeon to offline Reign of the Warlock. The dungeon starts at area level 85 and rises one area level per floor to 144. Dungeon automaps stay in memory across area transitions and start fresh in a new game.
 
 Monster level scaling includes damage, life, attack rating, defense, and experience through level 147. Above level 110, the installer extends the existing table using the growth between levels 99 and 109 and preserves any higher levels the mod already defines.
@@ -25,6 +27,12 @@ Ordinary monster kills in offline Hell Descent can roll one extra item. The chan
 
 The ten-floor groups offer the Western, Eastern, Southern, Deep, and Northern Worldstone Shards in that order. Floors 51–60 can roll any of the five. Corrupted Shards can drop throughout the dungeon if the active mod defines them. The Keys of Terror, Hate, and Destruction can drop on floors 1–10, 21–30, and 51–60, respectively. Within the full table, the weights are 30 in 1,024 for Worldstone Shards, 20 in 1,024 for Corrupted Shards, and 20 in 1,024 for the eligible key. The DLL checks each extra item against the loaded item table and uses the standard treasure class when an extra item is unavailable. Checkpoint bosses use their own reward tables.
 
+## Update 1.2.7
+
+Maze reseeding accepts validated Descent generator calls through loader forwarding bridges while retaining offline RotW Hell, area, type and table guards. A floor keeps its seed within the game; game exit clears the session seed before the next game.
+
+Monster-drop detection now follows the enclosing death-drop operation, including the loader 1.4.1 dispatch bridge. The normal bonus chance, item pools, checkpoint rewards and superior-property bias are preserved. `descent-loot status` reports table readiness and process-local drop counters. No dungeon data reinstall or configuration reset is required. Status distinguishes native dispatches, matched monster scopes, eligible drops and bonus attempts; an attempt does not by itself prove ground placement.
+
 ## Install
 
 Download the [latest release](../../releases/latest) and follow the [installation guide](INSTALL.md) to install into a new or existing compatible mod. It includes the full input file list, exact destinations, the first-launch log, and rollback steps.
@@ -37,9 +45,9 @@ TXT rows are matched to the mod's columns by exact header name, including reorde
 
 ## Build
 
-From the Visual Studio x64 Native Tools Command Prompt, run `build-release.cmd "<PluginSDK root>"` with [D2RLoader PluginSDK 0.4.0](https://github.com/D2RLoader/PluginSDK). The script puts the Release DLL in the sibling `.build/endgame-descent-1.2.3` directory. The DLL embeds `src/assets/install-data.json`. To regenerate it, run `tools/generate-install-data.py` with the extracted stock data directory, the matching extracted Reign of the Warlock `global/excel` directory, the output JSON path, and a staging directory outside the source tree.
+From the Visual Studio x64 Native Tools Command Prompt, run `build-release.cmd "<PluginSDK root>"` with [D2RLoader PluginSDK 0.5.0](https://github.com/D2RLoader/PluginSDK). The script puts the Release DLL in the sibling `.build/endgame-descent-1.2.7` directory. The DLL embeds `src/assets/install-data.json`. To regenerate it, run `tools/generate-install-data.py` with the extracted stock data directory, the matching extracted Reign of the Warlock `global/excel` directory, the output JSON path, and a staging directory outside the source tree.
 
-The native hooks verify the expected instructions during loading. The audited setup used D2R 3.4.95032 with D2RLoader 1.3.1-beta. See `HOOK_INVENTORY.md` for the hook sites.
+The native hooks verify expected instructions and layouts during loading. Version 1.2.7 was validated on D2R 3.4.95032 with D2RLoader 1.4.1, including a native bonus item and different dungeon layouts across two offline games. See `HOOK_INVENTORY.md` for the hook sites and validation limits.
 
 ## License
 
@@ -55,3 +63,8 @@ The completion token does not replace the installed dungeon files. If they are r
 To rerun setup intentionally, close the game and set `complete = false` in the relevant token section (`[installation]` by default).
 
 Installable release ZIPs include the plugin documentation and applicable SDK and JSON-library licenses.
+
+
+If you redistribute this plugin or a modified version, credit to **MadMike** in your README or release description is appreciated. This credit is optional under the MIT License and is not an additional license condition. MIT's copyright and license notice requirements still apply.
+
+ABI 5 configuration: embedded defaults include `[iht] exclude = false`; existing exclusion choices and settings are retained. A previously absent loader TOML can be created from these defaults on first load.
